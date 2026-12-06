@@ -182,7 +182,7 @@ jobs:
           RENDERS_PER_CYCLE: "1"
           RENDER_TIMEOUT_S: "1800"
           IMAGES_PER_VIDEO: "12"
-          MIN_NICHE_SCORE: "0"
+          MIN_NICHE_SCORE: "0.35"
           MIN_TOTAL_SCORE: "0.20"
           # Linux has no macOS `say`; Edge-TTS neural voices took its place.
           TTS_ENGINE: edge
