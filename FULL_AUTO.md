@@ -3,7 +3,7 @@
 System har ghanta APNE AAP chalata hai. Aap sirf yeh check kar sakte ho:
 
 ## 🔴 LIVE DASHBOARD (sabse pehle yeh dekho!)
-**Online (kisi bhi device se): [https://rumblechannel.netlify.app](https://rumblechannel.netlify.app)** 🔒 password-protected
+**Online (kisi bhi device se): [https://rumblechannel.pages.dev](https://rumblechannel.pages.dev)** 🔒 password-protected
 ```bash
 open http://localhost:8600
 ```
@@ -63,7 +63,7 @@ sudo pmset -a displaysleep 10      # screen sleep theek hai
 - CI Cloudflare pe atke to: Mac pe `python -m ytauto rumble` chalake manual push kar do
 
 ## 🌊 Doosra channel — Sea / Underwater Life (BlueDeepFacts)
-- Channel: https://rumble.com/c/c-7980078 (dashboard: https://rumblechannel.netlify.app/blue.html — "Blue Deep Facts" page, sidebar se History Facts page par switch kar sakte ho)
+- Channel: https://rumble.com/c/c-7980078 (dashboard: https://rumblechannel.pages.dev/blue.html — "Blue Deep Facts" page, sidebar se History Facts page par switch kar sakte ho)
 - Apna workflow: `.github/workflows/cycle-sea.yml` — roz **5:53 PM IST** + backup **11:53 PM IST** (history cycle se 9 ghante door, isliye Groq/runners kabhi nahi takrayenge)
 - Alag state DB (`ytauto-state-sea`) — sea ke topics/history/history ke topics alag rehte hain
 - Manual run: Actions → **ytauto-cycle-sea** → Run workflow (`dry_run=true` = sirf rehearsal, publish NAHI hota)
@@ -71,7 +71,7 @@ sudo pmset -a displaysleep 10      # screen sleep theek hai
 - Agar secret delete ho jaye toh cycle CHUP-CHAP chhod deti hai (galat channel par video jaane se pehle ruk jati hai)
 
 ## 🪐 Teesra channel — Space / Astronomy Facts
-- Channel: https://rumble.com/c/c-7980134 (dashboard: https://rumblechannel.netlify.app/space.html — "Space Facts" page; sidebar se teeno channels ek hi dashboard me switch hote hain)
+- Channel: https://rumble.com/c/c-7980134 (dashboard: https://rumblechannel.pages.dev/space.html — "Space Facts" page; sidebar se teeno channels ek hi dashboard me switch hote hain)
 - Apna workflow: `.github/workflows/cycle-space.yml` — roz **4:37 AM IST** (US shaam peak se pehle) + backup **11:07 AM IST** (history 2:37 AM aur sea 5:53 PM se door — Groq/runners kabhi nahi takrayenge)
 - Alag state DB (`ytauto-state-space`) — space ke topics/publish history sab alag; sources: NASA Science, Space.com, Universe Today, ESA (sab RSS verified)
 - Manual run: Actions → **ytauto-cycle-space** → Run workflow (`dry_run=true` = sirf rehearsal, publish NAHI hota)

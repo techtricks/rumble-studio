@@ -58,4 +58,5 @@ untitled folder/
 # --- huge local archives discovered later (not part of the codebase)
 *.rar
 youtube-automation/
+pages_site/
 netlify_site/

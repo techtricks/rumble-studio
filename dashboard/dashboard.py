@@ -40,7 +40,7 @@ MEDIA = ROOT / "data" / "media"
 PORT = 8600
 
 # The TWO channels this one dashboard serves. Each gets its own page —
-# locally / (History Facts) and /blue (Blue Deep Facts), on Netlify
+# locally / (History Facts) and /blue (Blue Deep Facts), on Cloudflare Pages
 # index.html and blue.html — and reads its own state DB, but the app, the
 # theme and this file stay shared: no second dashboard anywhere.
 CHANNELS: dict[str, dict] = {
@@ -913,7 +913,7 @@ def render_page(ch: str = "history", *, logout: str = "",
     """Colour the ONE shared PAGE template for one channel's page.
 
     Local server renders this per request (history at /, blue at /blue);
-    the static Netlify export calls the same function with file hrefs
+    the static Cloudflare Pages export calls the same function with file hrefs
     (./index.html / ./blue.html), the edge-gate logout link and a
     ./all*.json data source. One template, one theme, two channel pages.
     """
@@ -936,7 +936,7 @@ def render_page(ch: str = "history", *, logout: str = "",
     ):
         page = page.replace(key, val)
     # The logout slot renders as nothing locally (no gate) but as a direct
-    # nav child on Netlify, where .nav .ext margin must keep it bottom-pinned.
+    # nav child on Cloudflare Pages, where .nav .ext margin must keep it bottom-pinned.
     return page.replace('<span class="lo-slot">{{LOGOUT}}</span>', logout)
 
 

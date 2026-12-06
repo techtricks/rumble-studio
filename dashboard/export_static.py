@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the static online dashboard for Netlify (or any static host).
+"""Build the static online dashboard for Cloudflare Pages (or any static host).
 
 The local dashboard at 127.0.0.1:8600 needs this Mac. The online one does
 not: this script bakes the exact same UI into a folder of plain files —
@@ -8,11 +8,12 @@ not: this script bakes the exact same UI into a folder of plain files —
   space.html    Space Facts channel page (reads ./all_space.json)
   all*.json     the same payload as the local server's /api/all?ch=…
   media/        every thumbnail that exists locally
+  _worker.js    Cloudflare Pages password gate (DASH_PASSWORD)
 
-GitHub Actions runs this after every cycle (and on a 30-minute timer) and
-pushes the folder to Netlify, so the user can open the dashboard from any
-device. Stdlib only; reuses the live dashboard's page template and snapshot
-builders so the two always look identical.
+GitHub Actions runs this after every cycle and pushes the folder to
+Cloudflare Pages (unlimited free deploys), so the user can open the
+dashboard from any device. Stdlib only; reuses the live dashboard's page
+template and snapshot builders so the two always look identical.
 """
 from __future__ import annotations
 
@@ -216,8 +217,8 @@ def _payload(status: dict, videos: list, topics: list, settings: dict) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dest", default=str(ROOT / "netlify_site"),
-                    help="output folder (default netlify_site/)")
+    ap.add_argument("--dest", default=str(ROOT / "pages_site"),
+                    help="output folder (default pages_site/)")
     args = ap.parse_args()
     site = Path(args.dest).resolve()
     if site.exists():
@@ -282,6 +283,13 @@ def main() -> None:
     for ch in ("blue", "space"):
         (site / f"{ch}.html").write_text(
             _page_html(dash, ch=ch, json_name=f"all_{ch}.json"))
+
+    worker_src = ROOT / "cloudflare" / "_worker.js"
+    if not worker_src.exists():
+        print(f"FATAL: missing Cloudflare Pages auth worker at {worker_src}",
+              file=sys.stderr)
+        sys.exit(1)
+    shutil.copy2(worker_src, site / "_worker.js")
 
     print(f"static dashboard ready: {site}  "
           f"(History Facts: {len(videos)} videos / {len(topics)} topics | "

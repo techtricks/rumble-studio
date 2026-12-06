@@ -1,30 +1,22 @@
 name: ytauto-dashboard
 
-# Publishes the online dashboard (netlify_site/) after every cycle and on a
-# timer, so the dashboard is reachable from anywhere — not only from the Mac.
-# Live at: https://rumblechannel.netlify.app  (URL rename se Site ID nahi
-# badalta, is workflow ke liye kuch nahi badalna hota).
-# Static snapshot: export_static.py bakes index.html + all.json from the
-# synced CI database and Netlify serves it.
+# Publishes the online dashboard (pages_site/) to Cloudflare Pages after every
+# cycle, so the dashboard is reachable from anywhere with unlimited free
+# deploys and zero quota walls.
+# Live at: https://rumblechannel.pages.dev (protected by DASH_PASSWORD via
+# cloudflare/_worker.js).
 #
-# Setup (one-time, free — no credit card):
-#   1. Create a free account at app.netlify.com (sign in with GitHub).
-#   2. app.netlify.com → User settings → Applications → New access token
-#      → copy the token value.
-#   3. Create any site once (or note the empty team), then:
-#        gh secret set NETLIFY_AUTH_TOKEN   # paste the token
-#        gh secret set NETLIFY_SITE_ID     # from Site settings → Site ID
-# With the secrets present every run deploys; without them the workflow
-# still builds (and uploads the site as an artifact) but skips deploy.
+# One-time setup (free — no credit card):
+#   1. Create a Cloudflare API Token (dash.cloudflare.com → My Profile → API
+#      Tokens → Create Token → "Edit Cloudflare Workers" or "Cloudflare Pages: Edit").
+#   2. Add the token to GitHub Secrets:
+#        gh secret set CLOUDFLARE_API_TOKEN
+#        gh secret set CLOUDFLARE_ACCOUNT_ID   # already 877b639d62aab6fbcaa18944dee8752a
 
 on:
-  # Netlify Free gives 300 deploy credits/month (~20 deploys at 15 credits
-  # each). Running on workflow_run after every cycle (6 runs/day) burned the
-  # entire month's budget in ~3 days and caused Forbidden errors. A single
-  # scheduled snapshot every 2 days (~15 deploys/month) + manual dispatch
-  # keeps the site updated without exhausting credits.
-  schedule:
-    - cron: "17 6 */2 * *"
+  workflow_run:
+    workflows: [ytauto-cycle, ytauto-cycle-sea, ytauto-cycle-space]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -55,57 +47,58 @@ jobs:
       - name: Python deps (config imports dotenv -> pydantic)
         run: pip install --quiet -r requirements.txt
 
-      - name: Build the static dashboard
+      - name: Build the static dashboard (+ Cloudflare auth _worker.js)
         run: python dashboard/export_static.py
 
       - name: Save the site as an artifact (always)
         uses: actions/upload-artifact@v4
         with:
           name: dashboard-site
-          path: netlify_site
+          path: pages_site
           retention-days: 7
 
-      - name: Are the Netlify secrets set?
-        id: tok
+      - name: Check Cloudflare secrets
+        id: cf
         env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          if [ -n "$NETLIFY_AUTH_TOKEN" ] && [ -n "$NETLIFY_SITE_ID" ]; then
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
             echo "has=true" >> "$GITHUB_OUTPUT"
           else
             echo "has=false" >> "$GITHUB_OUTPUT"
-            echo "Netlify secrets missing — deploy skipped (dashboard.yml header has the one-time setup)"
+            echo "::warning::CLOUDFLARE_API_TOKEN secret missing — add it once with: gh secret set CLOUDFLARE_API_TOKEN"
           fi
 
-      - name: Dashboard password → Netlify (edge gate, on manual dispatch)
-        if: steps.tok.outputs.has == 'true' && github.event_name == 'workflow_dispatch'
-        continue-on-error: true   # token/credit hiccups must not fail the build
+      - name: Ensure Cloudflare Pages project exists
+        if: steps.cf.outputs.has == 'true'
         env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || '877b639d62aab6fbcaa18944dee8752a' }}
+        run: |
+          npx --yes wrangler@latest pages project create rumblechannel \
+            --production-branch=main 2>/dev/null || true
+
+      - name: Push DASH_PASSWORD to Cloudflare Pages (edge login gate)
+        if: steps.cf.outputs.has == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || '877b639d62aab6fbcaa18944dee8752a' }}
           DASH_PASSWORD: ${{ secrets.DASH_PASSWORD }}
         run: |
           if [ -n "$DASH_PASSWORD" ]; then
-            npx --yes netlify-cli@latest env:set DASH_PASSWORD "$DASH_PASSWORD" \
-              --functions --force 2>/dev/null || \
-            npx --yes netlify-cli@latest env:set DASH_PASSWORD "$DASH_PASSWORD" --force || \
-            echo "::warning::Netlify env:set failed (credits/token) — gate keeps the last value"
-            echo "edge gate password push attempted"
+            printf '%s' "$DASH_PASSWORD" | npx --yes wrangler@latest pages secret put DASH_PASSWORD \
+              --project-name=rumblechannel
           else
-            echo "DASH_PASSWORD not set — dashboard stays open until the password secret exists"
+            echo "::warning::DASH_PASSWORD secret is not set in GitHub — dashboard login page will remain locked"
           fi
 
-      - name: Deploy to Netlify
-        continue-on-error: true   # credits exhausted or token expired: keep last snapshot live
+      - name: Deploy to Cloudflare Pages
+        if: steps.cf.outputs.has == 'true'
         env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || '877b639d62aab6fbcaa18944dee8752a' }}
         run: |
-          if ! npx --yes netlify-cli@latest deploy \
-            --dir netlify_site --prod \
-            --auth "$NETLIFY_AUTH_TOKEN" \
-            --site "$NETLIFY_SITE_ID" \
-            --message "dashboard snapshot from Actions"; then
-            echo "::warning::Netlify deploy blocked (credit limit or token) — dashboard-site artifact still saved; last live snapshot stays up"
-          fi
+          npx --yes wrangler@latest pages deploy pages_site \
+            --project-name=rumblechannel \
+            --branch=main \
+            --commit-dirty=true
