@@ -153,14 +153,14 @@ jobs:
           RUMBLE_CHANNEL: ${{ secrets.RUMBLE_CHANNEL_SEA }}
           # non-secret config — ocean edition
           LANGUAGE: English
-          SUBTITLE_LANGUAGES: Hindi,Bengali,French
+          SUBTITLE_LANGUAGES: ""
           TARGET_AUDIENCE: "ocean lovers,scuba divers,marine life fans,deep-sea mystery curious"
           BRAND: Blue Deep — Ocean & Underwater Life
           BRAND_TAGLINE: "Ocean, underwater life & deep-sea mysteries explained"
           BRAND_URL: https://rumble.com/
           NICHE: "sea,ocean,underwater,marine life,deep sea,coral,coral reef,whale,shark,octopus,jellyfish,anglerfish,bioluminescence,kelp,seaweed,plankton,turtle,seal,dolphin,manta ray,starfish,clam,crab,lobster,sponge,anemone,squid,krill,blue hole,shipwreck,treasure ship,submarine,diver,diving,scuba,cave diving,hydrothermal vent,volcano underwater,trench,abyss,coast,beach,tsunami,tide,reef fish,pacific,atlantic,arctic,antarctic,monsoon sea,estuary,mangrove,lagoon,tide pool,marine biologist,extinct sea creature,megalodon,plesiosaur,nautilus,shipwreck mystery"
-          RSS_FEEDS: "https://www.sciencedaily.com/rss/oceans_news.xml,https://phys.org/rss-feed/biology-earth-science/oceans/,https://www.oceanconservancy.org/blog/feed/,https://www.smithsonianmag.com/rss/latest_articles/,https://theconversation.com/articles.atom"
-          SUBREDDITS: marinebiology,oceanography,scuba,deepsea
+          RSS_FEEDS: "https://www.sciencedaily.com/rss/oceans_news.xml,https://www.oceanconservancy.org/blog/feed/,https://www.smithsonianmag.com/rss/latest_articles/,https://theconversation.com/articles.atom"
+          SUBREDDITS: ""
           GROQ_MODEL: openai/gpt-oss-120b
           SCRIPTS_PER_CYCLE: "1"
           LLM_OTPM: "6000"
@@ -189,6 +189,8 @@ jobs:
           RUMBLE_EMAIL: ${{ secrets.RUMBLE_EMAIL }}
           RUMBLE_PASSWORD: ${{ secrets.RUMBLE_PASSWORD }}
           RUMBLE_CHANNEL: ${{ secrets.RUMBLE_CHANNEL_SEA }}
+          RUMBLE_PRIMARY_CATEGORY: "Health & Science"
+          RUMBLE_SECONDARY_CATEGORY: "Ocean Life"
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         continue-on-error: true
         run: python -m ytauto rumble

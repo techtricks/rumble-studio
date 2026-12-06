@@ -194,12 +194,14 @@ def upcoming(db: Any, *, limit: int = 20, now: Optional[datetime] = None) -> Lis
     now = now or datetime.now(timezone.utc)
     rows = db.conn.execute(
         "SELECT id, kind, title, status, publish_at, youtube_id FROM videos "
-        "WHERE publish_at IS NOT NULL ORDER BY publish_at LIMIT ?",
+        "WHERE publish_at IS NOT NULL AND publish_at != '' ORDER BY publish_at LIMIT ?",
         (limit,),
     ).fetchall()
     out: List[Dict[str, object]] = []
     for r in rows:
         when = parse_dt(r["publish_at"])
+        if when is None:
+            continue
         out.append(
             {
                 "id": r["id"],
@@ -207,7 +209,7 @@ def upcoming(db: Any, *, limit: int = 20, now: Optional[datetime] = None) -> Lis
                 "title": r["title"],
                 "status": r["status"],
                 "publish_at": when,
-                "in": humanize_delta(when - now) if when else "?",
+                "in": humanize_delta(when - now),
                 "youtube_id": r["youtube_id"],
             }
         )

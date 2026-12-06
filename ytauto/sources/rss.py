@@ -7,6 +7,7 @@ is thin: fetch bytes -> hand to feedparser -> map entries to `Topic`.
 from __future__ import annotations
 
 import re
+from datetime import timezone
 from typing import Any, Dict, List, Optional
 
 from ..logging_setup import get_logger

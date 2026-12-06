@@ -682,3 +682,14 @@ def test_niche_vocabulary_keeps_its_four_tag_seeds_first():
     assert terms[:4] == ["tech", "technology", "ai", "gadgets"]
     assert len(terms) > 20, "the long tail is what recognises a technology subject"
     assert len(set(terms)) == len(terms), "duplicate terms would waste tag slots"
+
+
+def test_single_question_mark_allowed_and_multi_blocked():
+    assert V.check_title("Was the First Arab Siege of Constantinople a Myth?") == []
+    assert "more than one question mark" in V.check_title("Wait What? Really?")
+
+
+def test_repair_title_strips_bait_punctuation():
+    fixed = V.repair_title("Siege of Constantinople! What Happened??")
+    assert fixed == "Siege of Constantinople What Happened?"
+    assert V.check_title(fixed) == []

@@ -18,13 +18,13 @@ name: ytauto-dashboard
 # still builds (and uploads the site as an artifact) but skips deploy.
 
 on:
-  workflow_run:
-    workflows: [ytauto-cycle, ytauto-cycle-sea, ytauto-cycle-space]
-    types: [completed]
-  # No timer on purpose: the free Netlify plan gives ~300 deploy credits per
-  # month and the data only changes when a cycle runs (twice a day). The old
-  # */30 cron burned ~1,500 deploys/month, exhausted the credits and Netlify
-  # then blocked every deploy (Forbidden) for two days.
+  # Netlify Free gives 300 deploy credits/month (~20 deploys at 15 credits
+  # each). Running on workflow_run after every cycle (6 runs/day) burned the
+  # entire month's budget in ~3 days and caused Forbidden errors. A single
+  # scheduled snapshot every 2 days (~15 deploys/month) + manual dispatch
+  # keeps the site updated without exhausting credits.
+  schedule:
+    - cron: "17 6 */2 * *"
   workflow_dispatch:
 
 permissions:
@@ -78,8 +78,8 @@ jobs:
             echo "Netlify secrets missing — deploy skipped (dashboard.yml header has the one-time setup)"
           fi
 
-      - name: Dashboard password → Netlify (edge gate, if set)
-        if: steps.tok.outputs.has == 'true'
+      - name: Dashboard password → Netlify (edge gate, on manual dispatch)
+        if: steps.tok.outputs.has == 'true' && github.event_name == 'workflow_dispatch'
         continue-on-error: true   # token/credit hiccups must not fail the build
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}

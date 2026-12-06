@@ -113,7 +113,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     table(
         [
             {
-                "when": u["publish_at"].strftime("%Y-%m-%d %H:%M"),
+                "when": u["publish_at"].strftime("%Y-%m-%d %H:%M") if u["publish_at"] else "-",
                 "in": u["in"],
                 "kind": u["kind"],
                 "status": u["status"],

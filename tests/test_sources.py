@@ -370,3 +370,11 @@ def test_self_post_filter_is_applied_when_building_a_topic():
     topic = src._to_topic(story, "technology", 0)
     assert topic is not None
     assert topic.url == "https://www.theverge.com/2026/01/nvidia"
+
+
+def test_published_at_handles_rfc2822_without_struct():
+    from ytauto.sources.rss import _published_at
+
+    iso_ts = _published_at({"published": "Sat, 25 Sep 2026 09:00:00 +0000"})
+    assert iso_ts is not None
+    assert iso_ts.startswith("2026-09-25T09:00:00")

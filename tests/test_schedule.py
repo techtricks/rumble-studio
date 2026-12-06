@@ -125,3 +125,9 @@ def test_minimum_gap_is_configurable(db, monkeypatch):
     assert s.min_gap_minutes == 1440
     v = _video(db)
     assert assign(db, v, "longform", settings=s) is not None
+
+
+def test_upcoming_ignores_empty_publish_at(db):
+    v = _video(db)
+    db.set_status(v, "archived", publish_at="")
+    assert upcoming(db, limit=10) == []

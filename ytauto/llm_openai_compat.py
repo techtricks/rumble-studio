@@ -185,12 +185,6 @@ class OpenAICompatBackend:
         Sleeps for the oldest remaining entry when there is no room, rather
         than to the end of the window, so a run keeps its rhythm.
         """
-    def _await_token_headroom(self, payload: Optional[Dict[str, Any]]) -> None:
-        """Sleep until this call is unlikely to trip the output-token meter.
-
-        Sleeps for the oldest remaining entry when there is no room, rather
-        than to the end of the window, so a run keeps its rhythm.
-        """
         if self.throttle_s <= 0:
             return
         window, used = self._token_window()

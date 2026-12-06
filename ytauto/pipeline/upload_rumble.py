@@ -31,6 +31,52 @@ log = get_logger("pipeline.upload_rumble")
 COOKIES_PATH = Path("secrets/rumble_cookies.json")
 POLL_SECONDS = 60          # per attempt, enough for one challenge clear
 POLL_ATTEMPTS = 3          # headed browsers: a human may need a minute
+UPLOAD_TIMEOUT_S = 2400    # hard cap on single-video upload wait (40 min)
+STALL_TIMEOUT_S = 900      # fail fast if progress bar does not move for 15 min
+
+
+def _dismiss_overlays(page) -> None:
+    """Hide floating third-party widgets (e.g. GrooveHQ chat) that sit over buttons."""
+    try:
+        page.evaluate(
+            """() => {
+                for (const el of document.querySelectorAll(
+                    '[id^="groove-container"], #groove-iframe-element, iframe[src*="groovehq"]'
+                )) {
+                    el.style.setProperty('display', 'none', 'important');
+                    el.style.setProperty('pointer-events', 'none', 'important');
+                }
+            }"""
+        )
+    except Exception:  # noqa: BLE001 - best-effort DOM cleanup
+        pass
+
+
+def _click_resilient(page, selector: str, *, timeout: int = 10000) -> None:
+    """Click a button cleanly even if a floating overlay tries to intercept it."""
+    _dismiss_overlays(page)
+    loc = page.locator(selector).first
+    try:
+        loc.scroll_into_view_if_needed(timeout=timeout)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        loc.click(timeout=timeout)
+        return
+    except Exception as exc:  # noqa: BLE001
+        log.warning("standard click on %s failed (%s); retrying with force/JS", selector, exc)
+        _dismiss_overlays(page)
+    try:
+        loc.click(timeout=timeout, force=True)
+    except Exception:  # noqa: BLE001
+        page.evaluate(
+            """sel => {
+                const el = document.querySelector(sel);
+                if (!el) throw new Error('missing element: ' + sel);
+                el.click();
+            }""",
+            selector,
+        )
 
 
 class RumbleUploader:
@@ -106,6 +152,7 @@ class RumbleUploader:
                     f"upload page never became ready (last URL: {page.url})"
                 )
 
+            _dismiss_overlays(page)
             log.info("attaching video via the dropzone (real file chooser)…")
             with page.expect_file_chooser() as fc_info:
                 page.locator(".upload-video-placeholder").click()
@@ -113,7 +160,9 @@ class RumbleUploader:
 
             # The upload starts on selection; the progress bar hits 100% when
             # Rumble has the whole file. Only after that is step 1 accepted.
-            for waited in range(0, 3600, 5):
+            last_width = None
+            last_change_at = 0
+            for waited in range(0, UPLOAD_TIMEOUT_S, 5):
                 try:
                     width = page.eval_on_selector(
                         ".green_percent",
@@ -121,6 +170,9 @@ class RumbleUploader:
                     )
                 except Exception:  # noqa: BLE001 - bar may not exist yet
                     width = None
+                if width != last_width:
+                    last_width = width
+                    last_change_at = waited
                 if width and str(width).replace("%", "").strip():
                     try:
                         if float(str(width).replace("%", "")) >= 99:
@@ -128,6 +180,11 @@ class RumbleUploader:
                             break
                     except ValueError:  # noqa: PERF203
                         pass
+                if waited - last_change_at >= STALL_TIMEOUT_S:
+                    browser.close()
+                    raise RuntimeError(
+                        f"upload stalled at {width} for {STALL_TIMEOUT_S}s"
+                    )
                 page.wait_for_timeout(5000)
                 if waited and waited % 300 == 0:
                     log.info("still uploading… (%ds, bar=%s)", waited, width)
@@ -155,20 +212,23 @@ class RumbleUploader:
 
             # Primary + secondary category — Rumble refuses the form without
             # at least the primary one ("Please select at least one category").
-            # The widget is a search-as-you-type dropdown, not a native select.
-            primary = os.getenv("RUMBLE_PRIMARY_CATEGORY", "Education")
-            secondary = os.getenv("RUMBLE_SECONDARY_CATEGORY", "News")
+            # The widget is a search-as-you-type dropdown, not a native select,
+            # and "Education" only exists under secondary-category (primary uses
+            # e.g. "News", "Health & Science", "Entertainment").
+            primary = os.getenv("RUMBLE_PRIMARY_CATEGORY", "News")
+            secondary = os.getenv("RUMBLE_SECONDARY_CATEGORY", "Documentary")
             for name, label in (("primary-category", primary),
                                 ("secondary-category", secondary)):
                 if not label:
                     continue
                 try:
-                    box = page.locator(f'input[name="{name}"]')
+                    container = page.locator(f'.select-container:has(input[name="{name}"])')
+                    box = container.locator(f'input[name="{name}"]')
                     box.click()
                     # this widget filters as the user TYPES — fill() sets the
                     # value without firing the key events, so type it out
                     box.press_sequentially(label, delay=40)
-                    page.locator(
+                    container.locator(
                         f'.select-option[data-label="{label}"]').first.click(
                         timeout=5000)
                     log.info("category %s: %s", name.split("-")[0], label)
@@ -190,7 +250,7 @@ class RumbleUploader:
             auto = os.getenv("RUMBLE_AUTO_PUBLISH", "1") == "1"
 
             log.info("clicking Upload (step 1)…")
-            page.locator("#submitForm").click(timeout=10000)
+            _click_resilient(page, "#submitForm", timeout=10000)
 
             # step 2 (categories/licence) appears after a valid step 1
             step2_ok = False
@@ -281,7 +341,7 @@ class RumbleUploader:
                         except Exception:  # noqa: BLE001
                             log.warning("could not tick %s", box_id)
 
-                    page.locator("#submitForm2").click(timeout=10000)
+                    _click_resilient(page, "#submitForm2", timeout=10000)
                     page.wait_for_timeout(20000)
                     errs2 = page.eval_on_selector_all(
                         ".error",
@@ -290,21 +350,23 @@ class RumbleUploader:
                     )
                     page.screenshot(path="/tmp/rumble_final.png", full_page=True)
                     if errs2:
+                        msg = "rumble step-2: " + "; ".join(errs2)
                         log.warning("submit errors: %s", errs2)
-                        self.db.set_status(
-                            video_id, "rendered",
-                            error="rumble step-2: " + "; ".join(errs2),
-                        )
-                    else:
-                        log.info("final submit done — video is going live")
-                        # Stamp the live moment: the catch-up guard counts
-                        # shipped-by-Rumble runs through published_at.
-                        self.db.set_status(
-                            video_id, "published", error=None,
-                            published_at=iso(),
-                        )
+                        self.db.set_status(video_id, "rendered", error=msg)
+                        raise RuntimeError(msg)
+                    log.info("final submit done — video is going live")
+                    # Stamp the live moment: the catch-up guard counts
+                    # shipped-by-Rumble runs through published_at.
+                    self.db.set_status(
+                        video_id, "published", error=None,
+                        published_at=iso(),
+                    )
                 except Exception as exc:  # noqa: BLE001
                     log.warning("auto-publish failed: %s", exc)
+                    COOKIES_PATH.parent.mkdir(parents=True, exist_ok=True)
+                    COOKIES_PATH.write_text(json.dumps(context.cookies(), indent=2))
+                    browser.close()
+                    raise
             else:
                 log.info("auto-publish off — finishing the second form manually")
 

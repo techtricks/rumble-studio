@@ -158,14 +158,14 @@ jobs:
           RUMBLE_CHANNEL: ${{ secrets.RUMBLE_CHANNEL_SPACE }}
           # non-secret config — space edition
           LANGUAGE: English
-          SUBTITLE_LANGUAGES: Hindi,Bengali,French
+          SUBTITLE_LANGUAGES: ""
           TARGET_AUDIENCE: "space lovers,amateur astronomers,stargazers,science enthusiasts,curious minds"
           BRAND: Space Facts — Astronomy & the Universe
           BRAND_TAGLINE: "Space, astronomy & cosmic mysteries explained"
           BRAND_URL: https://rumble.com/
           NICHE: "space,galaxy,nebula,star,stars,black hole,neutron star,pulsar,quasar,supernova,asteroid,comet,meteor,meteorite,planet,exoplanet,moon,mars,jupiter,saturn,venus,mercury,neptune,uranus,pluto,solar system,sun,eclipse,aurora,telescope,orbit,rocket,launch,spacex,nasa,esa,james webb,hubble,apollo,iss,space station,cosmos,universe,galaxies,milky way,dark matter,dark energy,gravity,gravitational wave,cosmic,radiation,light year,extraterrestrial,life on mars,asteroid belt,oort cloud,kuiper belt,solar flare,corona,big bang,cosmic microwave background,habitable zone,rover,satellite,space telescope,pale blue dot,interstellar"
           RSS_FEEDS: "https://science.nasa.gov/feed/,https://www.space.com/feeds/all,https://www.universetoday.com/feed/,https://www.esa.int/rssfeed/Our_Activities/Space_News"
-          SUBREDDITS: space,astronomy,astrophysics,spaceflight
+          SUBREDDITS: ""
           GROQ_MODEL: openai/gpt-oss-120b
           SCRIPTS_PER_CYCLE: "1"
           LLM_OTPM: "6000"
@@ -195,6 +195,8 @@ jobs:
           RUMBLE_EMAIL: ${{ secrets.RUMBLE_EMAIL }}
           RUMBLE_PASSWORD: ${{ secrets.RUMBLE_PASSWORD }}
           RUMBLE_CHANNEL: ${{ secrets.RUMBLE_CHANNEL_SPACE }}
+          RUMBLE_PRIMARY_CATEGORY: "Health & Science"
+          RUMBLE_SECONDARY_CATEGORY: "Space"
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         continue-on-error: true
         run: python -m ytauto rumble

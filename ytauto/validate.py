@@ -27,7 +27,7 @@ _CLICKS = (
     "omg", "wtf", "hilarious", "awesome", "amazing", "incredible", "unbelievable",
     "literally insane", "craziest", "biggest ever", "never seen before",
 )
-_BAIT = ("?", "!", "...", "→", "->", "|", "🔥", "💥", "😱", "🚀")
+_BAIT = ("!", "...", "→", "->", "|", "🔥", "💥", "😱", "🚀")
 _CLICKS_YOUTUBE = ("click here", "link in description", "subscribe now", "smash that")
 # ALL-CAPS words read as shouting in a title — with two corrections the old
 # 4-letter rule got wrong, both fatal for a space/astronomy niche: proper-noun
@@ -153,6 +153,11 @@ def repair_title(title: str, *, max_len: int = 70, segment: bool = True) -> str:
         return m.group(0).lower() if word in _YELL else m.group(0)
 
     t = re.sub(r"\b[A-Z][A-Z0-9'’-]*\b", _lc, t)
+    t = t.replace("...", "").replace("→", "").replace("->", "").replace("|", " - ")
+    t = t.replace("!", "")
+    while "??" in t:
+        t = t.replace("??", "?")
+    t = " ".join(t.split()).strip(" -–—|:•")
     if len(t) <= max_len:
         return t
     if segment:
