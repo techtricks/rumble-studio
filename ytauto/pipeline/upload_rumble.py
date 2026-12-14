@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -32,7 +33,9 @@ COOKIES_PATH = Path("secrets/rumble_cookies.json")
 POLL_SECONDS = 60          # per attempt, enough for one challenge clear
 POLL_ATTEMPTS = 3          # headed browsers: a human may need a minute
 UPLOAD_TIMEOUT_S = 2400    # hard cap on single-video upload wait (40 min)
-STALL_TIMEOUT_S = 900      # fail fast if progress bar does not move for 15 min
+STALL_TIMEOUT_S = 180      # fail fast if progress bar does not move for 3 min
+MAX_UPLOAD_ATTEMPTS = 2    # retry once in a fresh browser on transient stall
+RETRY_DELAY_S = 15
 
 
 def _dismiss_overlays(page) -> None:
@@ -120,17 +123,37 @@ class RumbleUploader:
         return False
 
     def upload(self, video_id: str) -> bool:
-        from playwright.sync_api import sync_playwright
-
+        """Upload a rendered video to Rumble, retrying once on transient stalls."""
         v = self.db.get_video(video_id)
         if v is None:
             raise ValueError(f"unknown video {video_id}")
         if v["status"] != "rendered":
             raise ValueError(f"video {video_id} not rendered (status={v['status']})")
 
+        if not v["video_path"]:
+            raise FileNotFoundError(f"media missing for {video_id}")
         media_path = Path(v["video_path"])
         if not media_path.exists():
             raise FileNotFoundError(f"media missing: {media_path}")
+
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, MAX_UPLOAD_ATTEMPTS + 1):
+            try:
+                return self._upload_once(video_id, v, media_path)
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if attempt < MAX_UPLOAD_ATTEMPTS:
+                    log.warning(
+                        "Rumble upload attempt %d/%d failed for %s (%s); retrying in %ds",
+                        attempt, MAX_UPLOAD_ATTEMPTS, video_id, exc, RETRY_DELAY_S,
+                    )
+                    time.sleep(RETRY_DELAY_S)
+        assert last_exc is not None
+        self.db.set_status(video_id, "rendered", error=str(last_exc)[:300])
+        raise last_exc
+
+    def _upload_once(self, video_id: str, v, media_path: Path) -> bool:
+        from playwright.sync_api import sync_playwright
 
         with sync_playwright() as p:
             try:

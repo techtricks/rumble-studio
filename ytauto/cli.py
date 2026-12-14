@@ -444,7 +444,11 @@ def cmd_rumble(args: argparse.Namespace) -> int:
     cookies) in .env. Rumble has no public upload API, so this drives a real
     browser and can break if the upload page changes.
     """
+    import time
+
     from .pipeline.upload_rumble import RumbleUploader
+
+    UPLOAD_GAP_S = 15
 
     # The publish step in the workflows runs `if: always()`, so it fires on a
     # rehearsed run too — without this guard a dry_run=true dispatch still put
@@ -467,7 +471,9 @@ def cmd_rumble(args: argparse.Namespace) -> int:
         warn("no rendered videos to upload — run `ytauto render` first")
         return 0
     failed = 0
-    for vid in ids:
+    for idx, vid in enumerate(ids):
+        if idx > 0 and UPLOAD_GAP_S > 0:
+            time.sleep(UPLOAD_GAP_S)
         try:
             uploader.upload(vid)
             ok(f"uploaded to Rumble: {vid}")

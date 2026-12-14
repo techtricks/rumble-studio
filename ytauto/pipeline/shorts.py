@@ -177,20 +177,32 @@ def make_short(
 
 
 def build_missing(db: Optional[Database] = None, *, limit: int = 3) -> list[ShortResult]:
-    """Cut shorts for every rendered longform that does not have one yet."""
+    """Cut shorts for rendered/published longforms that do not have one yet."""
     db = db or get_db()
     out: list[ShortResult] = []
-    rows = db.videos_in_status("rendered", "published")
+    # Process fresh `rendered` longforms first (newest first) before older
+    # `published` ones; in CI `data/media/` is ephemeral so old published rows
+    # have no local file and would otherwise starve new renders if counted.
+    candidates = (
+        list(reversed(db.videos_in_status("rendered")))
+        + list(reversed(db.videos_in_status("published")))
+    )
     done = {
         r["source_note"].split(":", 1)[1]
         for r in db.conn.execute(
             "select source_note from videos where kind='shorts' and source_note like 'short-of:%'"
         ).fetchall()
     }
-    for row in rows:
+    built = 0
+    for row in candidates:
         if row["kind"] != "longform" or row["id"] in done:
             continue
-        if len(out) >= limit:
+        if row["status"] == "published" and not Path(row["video_path"] or "").exists():
+            continue
+        if built >= limit:
             break
-        out.append(make_short(row["id"], db=db))
+        res = make_short(row["id"], db=db)
+        out.append(res)
+        if res.ok:
+            built += 1
     return out

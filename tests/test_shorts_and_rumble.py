@@ -1,0 +1,149 @@
+"""Tests for shorts.build_missing prioritization and RumbleUploader stall retries."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import pytest
+
+from ytauto import cli
+from ytauto.pipeline import shorts as shorts_stage
+from ytauto.pipeline import upload_rumble as rumble_stage
+
+
+def _add_longform(db, title: str, status: str, video_path: str) -> str:
+    vid = db.create_video("longform", title, duration_s=120)
+    db.set_status(vid, status, video_path=video_path)
+    return vid
+
+
+def test_build_missing_ignores_old_published_missing_media(db, tmp_path, monkeypatch):
+    """Old CI-published videos without local media must not starve new renders."""
+    for i in range(5):
+        _add_longform(db, f"Old published {i}", "published", str(tmp_path / f"gone_{i}.mp4"))
+
+    fresh_mp4 = tmp_path / "fresh.mp4"
+    fresh_mp4.write_bytes(b"\0" * 2048)
+    fresh_id = _add_longform(db, "Fresh rendered", "rendered", str(fresh_mp4))
+
+    called = []
+
+    def _fake_make_short(video_id, *, db=None, **kw):
+        called.append(video_id)
+        return shorts_stage.ShortResult(video_id=video_id, short_id="sh-1", video_path=tmp_path / "s.mp4")
+
+    monkeypatch.setattr(shorts_stage, "make_short", _fake_make_short)
+    results = shorts_stage.build_missing(db=db, limit=3)
+
+    assert called == [fresh_id]
+    assert len(results) == 1
+    assert results[0].ok
+
+
+def test_build_missing_counts_only_successful_cuts_against_limit(db, tmp_path, monkeypatch):
+    """Failed cuts on rendered items must not consume slots for remaining items."""
+    mp4_1 = tmp_path / "v1.mp4"
+    mp4_2 = tmp_path / "v2.mp4"
+    mp4_1.write_bytes(b"\0" * 1024)
+    mp4_2.write_bytes(b"\0" * 1024)
+    v1 = _add_longform(db, "First rendered", "rendered", str(mp4_1))
+    v2 = _add_longform(db, "Second rendered", "rendered", str(mp4_2))
+
+    def _fake_make_short(video_id, *, db=None, **kw):
+        if video_id == v2:
+            return shorts_stage.ShortResult(video_id=video_id, error="ffmpeg failed")
+        return shorts_stage.ShortResult(video_id=video_id, short_id="sh-ok", video_path=tmp_path / "s.mp4")
+
+    monkeypatch.setattr(shorts_stage, "make_short", _fake_make_short)
+    results = shorts_stage.build_missing(db=db, limit=1)
+
+    assert [r.video_id for r in results] == [v2, v1]
+    assert results[-1].ok
+
+
+def test_rumble_upload_retries_once_on_stall(db, tmp_path, monkeypatch):
+    mp4 = tmp_path / "short.mp4"
+    mp4.write_bytes(b"\0" * 1024)
+    vid = db.create_video("shorts", "My Short", duration_s=50)
+    db.set_status(vid, "rendered", video_path=str(mp4))
+
+    attempts = []
+
+    def _fake_once(self, video_id, v, media_path):
+        attempts.append(video_id)
+        if len(attempts) == 1:
+            raise RuntimeError("upload stalled at 82% for 180s")
+        self.db.set_status(video_id, "published")
+        return True
+
+    monkeypatch.setattr(rumble_stage.RumbleUploader, "_upload_once", _fake_once)
+    monkeypatch.setattr(rumble_stage.time, "sleep", lambda s: None)
+
+    uploader = rumble_stage.RumbleUploader(db=db, headless=True)
+    assert uploader.upload(vid) is True
+    assert attempts == [vid, vid]
+    assert db.get_video(vid)["status"] == "published"
+
+
+def test_rumble_upload_records_last_error_when_retries_exhausted(db, tmp_path, monkeypatch):
+    mp4 = tmp_path / "short.mp4"
+    mp4.write_bytes(b"\0" * 1024)
+    vid = db.create_video("shorts", "My Short", duration_s=50)
+    db.set_status(vid, "rendered", video_path=str(mp4))
+
+    def _always_stall(self, video_id, v, media_path):
+        raise RuntimeError("upload stalled at 96% for 180s")
+
+    monkeypatch.setattr(rumble_stage.RumbleUploader, "_upload_once", _always_stall)
+    monkeypatch.setattr(rumble_stage.time, "sleep", lambda s: None)
+
+    uploader = rumble_stage.RumbleUploader(db=db, headless=True)
+    with pytest.raises(RuntimeError, match="stalled at 96%"):
+        uploader.upload(vid)
+
+    row = db.get_video(vid)
+    assert row["status"] == "rendered"
+    assert "stalled at 96%" in (row["last_error"] or "")
+
+
+def test_rumble_upload_missing_media_does_not_retry(db, monkeypatch):
+    vid = db.create_video("shorts", "Missing", duration_s=50)
+    db.set_status(vid, "rendered", video_path="/nonexistent/short.mp4")
+
+    sleeps = []
+    monkeypatch.setattr(rumble_stage.time, "sleep", sleeps.append)
+
+    uploader = rumble_stage.RumbleUploader(db=db, headless=True)
+    with pytest.raises(FileNotFoundError):
+        uploader.upload(vid)
+    assert sleeps == []
+
+
+def test_cmd_rumble_pauses_between_multiple_uploads(db, tmp_path, monkeypatch):
+    for name in ("a.mp4", "b.mp4"):
+        p = tmp_path / name
+        p.write_bytes(b"\0" * 512)
+        vid = db.create_video("longform", name, duration_s=60)
+        db.set_status(vid, "rendered", video_path=str(p))
+
+    sleeps = []
+    uploaded = []
+
+    class FakeUploader:
+        def __init__(self, db, headless):
+            pass
+
+        def upload(self, video_id):
+            uploaded.append(video_id)
+            return True
+
+    monkeypatch.setattr(cli, "get_db", lambda: db)
+    monkeypatch.setattr("ytauto.pipeline.upload_rumble.RumbleUploader", FakeUploader)
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    monkeypatch.setenv("DRY_RUN", "0")
+
+    rc = cli.cmd_rumble(argparse.Namespace(headed=False, video_id=None, limit=None, force=True))
+    assert rc == 0
+    assert len(uploaded) == 2
+    assert sleeps == [15]
