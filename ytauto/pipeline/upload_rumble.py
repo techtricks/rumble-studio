@@ -23,9 +23,11 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from ..config import get_settings
+from ..config import get_settings, media_dir
 from ..db import Database, get_db, iso
 from ..logging_setup import get_logger
+from ..policy import check_assets
+from .upload import _credits, _description
 
 log = get_logger("pipeline.upload_rumble")
 
@@ -153,6 +155,19 @@ class RumbleUploader:
         if not media_path.exists():
             raise FileNotFoundError(f"media missing: {media_path}")
 
+        assets = check_assets(
+            image_credits=_credits(v),
+            has_thumbnail=bool(v["thumb_path"]),
+            has_caption_file=(media_dir() / f"{video_id}.srt").exists(),
+        )
+        if not assets.ok:
+            reason = assets.reason()
+            self.db.update_video(video_id, policy_error=reason[:2000])
+            raise ValueError(f"policy blocked {video_id}: {reason}")
+        for w in assets.warnings:
+            log.warning("policy warning for %s: %s", video_id, w)
+        self.db.update_video(video_id, policy_error=None)
+
         last_exc: Optional[Exception] = None
         for attempt in range(1, MAX_UPLOAD_ATTEMPTS + 1):
             try:
@@ -232,11 +247,12 @@ class RumbleUploader:
                 browser.close()
                 raise RuntimeError("video never finished uploading to Rumble")
 
+            description = _description(v, db=self.db, settings=get_settings())
             if page.locator("#title").count():
                 page.fill("#title", v["title"] or "Untitled")
             try:
-                if v["description"] and page.locator("#description").count():
-                    page.fill("#description", v["description"])
+                if description and page.locator("#description").count():
+                    page.fill("#description", description)
             except Exception:  # noqa: BLE001 - description is optional
                 log.warning("could not fill description")
             tags_str = _format_tags(v["tags"])
@@ -358,9 +374,9 @@ class RumbleUploader:
                     except Exception:  # noqa: BLE001
                         pass
                     try:
-                        if page.locator("#description").count() \
+                        if description and page.locator("#description").count() \
                                 and not page.input_value("#description"):
-                            page.fill("#description", v["description"] or "")
+                            page.fill("#description", description)
                     except Exception:  # noqa: BLE001
                         pass
                     try:

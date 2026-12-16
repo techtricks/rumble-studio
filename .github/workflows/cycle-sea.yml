@@ -208,6 +208,7 @@ jobs:
           RUMBLE_EMAIL: ${{ secrets.RUMBLE_EMAIL }}
           RUMBLE_PASSWORD: ${{ secrets.RUMBLE_PASSWORD }}
           RUMBLE_CHANNEL: ${{ secrets.RUMBLE_CHANNEL_SEA }}
+          BRAND: "Blue Deep — Ocean & Underwater Life"
           RUMBLE_PRIMARY_CATEGORY: "Health & Science"
           RUMBLE_SECONDARY_CATEGORY: "Ocean Life"
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}

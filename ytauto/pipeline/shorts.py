@@ -172,7 +172,13 @@ def make_short(
             description=str(row["description"] or ""),
             tags=parent_tags,
             source_note=f"short-of:{video_id}",
+            topic_id=row["topic_id"],
             duration_s=dur,
+        )
+        db.update_video(
+            short_id,
+            image_credits=row["image_credits"],
+            narrator_voice=row["narrator_voice"],
         )
     else:
         short_id = short["id"]

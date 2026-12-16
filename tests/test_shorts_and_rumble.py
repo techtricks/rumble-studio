@@ -157,15 +157,29 @@ def test_format_tags_normalises_json_and_csv():
 
 
 def test_make_short_inherits_parent_description_and_tags(db, tmp_path, monkeypatch):
+    import json
+
     src = tmp_path / "long.mp4"
     src.write_bytes(b"\0" * 4096)
+    tid = db.add_topic("Battle of Plassey 1757", "rss", url="https://example.com/plassey")
+    credits = json.dumps([
+        {
+            "title": "Plassey map",
+            "creator": "Archivist",
+            "license_name": "CC BY-SA 4.0",
+            "credit": "Archivist / CC BY-SA 4.0",
+            "source_page": "https://commons.wikimedia.org/wiki/File:Plassey.jpg",
+        }
+    ])
     vid = db.create_video(
         "longform",
         "Battle of Plassey 1757",
         description="How a single monsoon afternoon changed Indian history.",
         tags=["indian history", "plassey", "1757"],
+        topic_id=tid,
         duration_s=120,
     )
+    db.update_video(vid, image_credits=credits, narrator_voice="en-IN-NeerjaNeural")
     db.set_status(vid, "rendered", video_path=str(src))
 
     monkeypatch.setattr(shorts_stage.ff, "require", lambda: None)
@@ -183,3 +197,46 @@ def test_make_short_inherits_parent_description_and_tags(db, tmp_path, monkeypat
     assert short_row["description"] == "How a single monsoon afternoon changed Indian history."
     assert '"indian history"' in short_row["tags"]
     assert '"shorts"' in short_row["tags"]
+    assert short_row["topic_id"] == tid
+    assert short_row["image_credits"] == credits
+    assert short_row["narrator_voice"] == "en-IN-NeerjaNeural"
+
+    from ytauto.config import get_settings
+    from ytauto.pipeline.upload import _description
+    from ytauto.policy import AI_DISCLOSURE
+
+    full_desc = _description(short_row, db=db, settings=get_settings())
+    assert "Image credits:" in full_desc
+    assert "Plassey map" in full_desc
+    assert "https://example.com/plassey" in full_desc
+    assert AI_DISCLOSURE in full_desc
+
+
+def test_rumble_upload_blocks_noncommercial_image_credits(db, tmp_path, monkeypatch):
+    import json
+
+    mp4 = tmp_path / "nc.mp4"
+    mp4.write_bytes(b"\0" * 1024)
+    vid = db.create_video("longform", "NC image video", duration_s=120)
+    db.update_video(
+        vid,
+        image_credits=json.dumps([
+            {
+                "title": "NC photo",
+                "creator": "Someone",
+                "license_name": "CC BY-NC 4.0",
+                "credit": "Someone / CC BY-NC 4.0",
+            }
+        ]),
+    )
+    db.set_status(vid, "rendered", video_path=str(mp4))
+
+    called = []
+    monkeypatch.setattr(rumble_stage.RumbleUploader, "_upload_once", lambda *a: called.append(a))
+
+    uploader = rumble_stage.RumbleUploader(db=db, headless=True)
+    with pytest.raises(ValueError, match="policy blocked"):
+        uploader.upload(vid)
+
+    assert called == []
+    assert "forbids commercial use" in (db.get_video(vid)["policy_error"] or "")
