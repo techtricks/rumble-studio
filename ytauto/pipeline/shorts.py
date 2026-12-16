@@ -15,6 +15,7 @@ any other rendered video, which is exactly the point.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -156,11 +157,20 @@ def make_short(
     short = _existing_short(db, video_id)
     dur = int(ff.probe_duration(out["video"]) or length)
     if short is None:
+        raw_tags = row["tags"] or "[]"
+        try:
+            parent_tags = json.loads(raw_tags) if isinstance(raw_tags, str) else list(raw_tags)
+        except Exception:  # noqa: BLE001
+            parent_tags = []
+        if not isinstance(parent_tags, list):
+            parent_tags = []
+        if "shorts" not in {str(t).strip().lower() for t in parent_tags}:
+            parent_tags = [*parent_tags, "shorts"]
         short_id = db.create_video(
             "shorts",
             str(row["title"] or "")[:70],
-            description="",
-            tags=[],
+            description=str(row["description"] or ""),
+            tags=parent_tags,
             source_note=f"short-of:{video_id}",
             duration_s=dur,
         )

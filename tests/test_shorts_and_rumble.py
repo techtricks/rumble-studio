@@ -147,3 +147,39 @@ def test_cmd_rumble_pauses_between_multiple_uploads(db, tmp_path, monkeypatch):
     assert rc == 0
     assert len(uploaded) == 2
     assert sleeps == [15]
+
+
+def test_format_tags_normalises_json_and_csv():
+    assert rumble_stage._format_tags('["space", "jwst", "black hole"]') == "space, jwst, black hole"
+    assert rumble_stage._format_tags(["a", "b"]) == "a, b"
+    assert rumble_stage._format_tags("history, battles") == "history, battles"
+    assert rumble_stage._format_tags(None) == ""
+
+
+def test_make_short_inherits_parent_description_and_tags(db, tmp_path, monkeypatch):
+    src = tmp_path / "long.mp4"
+    src.write_bytes(b"\0" * 4096)
+    vid = db.create_video(
+        "longform",
+        "Battle of Plassey 1757",
+        description="How a single monsoon afternoon changed Indian history.",
+        tags=["indian history", "plassey", "1757"],
+        duration_s=120,
+    )
+    db.set_status(vid, "rendered", video_path=str(src))
+
+    monkeypatch.setattr(shorts_stage.ff, "require", lambda: None)
+    monkeypatch.setattr(shorts_stage.ff, "probe_duration", lambda p: 120.0 if p == src else 50.0)
+
+    def _fake_ff_run(cmd, timeout=0):
+        Path(cmd[-1]).write_bytes(b"\0" * 20_000)
+
+    monkeypatch.setattr(shorts_stage.ff, "run", _fake_ff_run)
+    monkeypatch.setattr(shorts_stage, "_media_dir", lambda: tmp_path)
+
+    res = shorts_stage.make_short(vid, db=db)
+    assert res.ok, res.error
+    short_row = db.get_video(res.short_id)
+    assert short_row["description"] == "How a single monsoon afternoon changed Indian history."
+    assert '"indian history"' in short_row["tags"]
+    assert '"shorts"' in short_row["tags"]

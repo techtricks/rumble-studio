@@ -38,6 +38,23 @@ MAX_UPLOAD_ATTEMPTS = 2    # retry once in a fresh browser on transient stall
 RETRY_DELAY_S = 15
 
 
+def _format_tags(raw: object) -> str:
+    """Normalise stored tags (JSON list or comma string) into a Rumble input string."""
+    if not raw:
+        return ""
+    if isinstance(raw, (list, tuple)):
+        return ", ".join(str(t).strip() for t in raw if str(t).strip())
+    text = str(raw).strip()
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return ", ".join(str(t).strip() for t in parsed if str(t).strip())
+        except Exception:  # noqa: BLE001
+            pass
+    return text
+
+
 def _dismiss_overlays(page) -> None:
     """Hide floating third-party widgets (e.g. GrooveHQ chat) that sit over buttons."""
     try:
@@ -222,16 +239,24 @@ class RumbleUploader:
                     page.fill("#description", v["description"])
             except Exception:  # noqa: BLE001 - description is optional
                 log.warning("could not fill description")
+            tags_str = _format_tags(v["tags"])
             try:
-                if v["tags"] and page.locator("#tags").count():
-                    tags = v["tags"]
-                    if tags.strip().startswith("["):
-                        import json as _json
-
-                        tags = ", ".join(_json.loads(tags))
-                    page.fill("#tags", tags)
+                if tags_str and page.locator("#tags").count():
+                    page.fill("#tags", tags_str)
             except Exception:  # noqa: BLE001 - tags are optional
                 log.warning("could not fill tags")
+
+            # Attach the rendered custom thumbnail so Rumble does not fall back
+            # to a random auto-extracted frame.
+            thumb_raw = v["thumb_path"]
+            if thumb_raw:
+                thumb_path = Path(thumb_raw)
+                if thumb_path.exists() and page.locator("#customThumb").count():
+                    try:
+                        page.set_input_files("#customThumb", str(thumb_path))
+                        log.info("custom thumbnail attached: %s", thumb_path.name)
+                    except Exception:  # noqa: BLE001 - thumb is optional
+                        log.warning("could not attach custom thumbnail %s", thumb_path)
 
             # Primary + secondary category — Rumble refuses the form without
             # at least the primary one ("Please select at least one category").
@@ -269,6 +294,13 @@ class RumbleUploader:
                     log.info("visibility: %s", vis)
                 except Exception:  # noqa: BLE001 - keep Rumble's default
                     log.warning("could not set visibility %s — leaving default", vis)
+
+            if os.getenv("RUMBLE_SEND_PUSH", "1") == "1" and page.locator("#sendPush").count():
+                try:
+                    page.eval_on_selector("#sendPush", "e => { if (!e.checked) e.click(); }")
+                    log.info("follower push notification enabled")
+                except Exception:  # noqa: BLE001
+                    log.warning("could not tick #sendPush")
 
             auto = os.getenv("RUMBLE_AUTO_PUBLISH", "1") == "1"
 
@@ -329,6 +361,12 @@ class RumbleUploader:
                         if page.locator("#description").count() \
                                 and not page.input_value("#description"):
                             page.fill("#description", v["description"] or "")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    try:
+                        if tags_str and page.locator("#tags").count() \
+                                and not page.input_value("#tags"):
+                            page.fill("#tags", tags_str)
                     except Exception:  # noqa: BLE001
                         pass
 
