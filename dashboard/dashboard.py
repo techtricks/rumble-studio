@@ -194,6 +194,36 @@ def _today_uploads(now_ist: "datetime | None" = None) -> tuple[str, list[dict]]:
     return today.isoformat(), per_ch
 
 
+def _cookie_health(cookies_path: "Path | None" = None, now_ts: "float | None" = None) -> dict:
+    """Return non-secret expiry status for Rumble's main u_s session cookie."""
+    path = cookies_path or (ROOT / "secrets" / "rumble_cookies.json")
+    now = time.time() if now_ts is None else now_ts
+    empty = {"present": False, "status": "missing", "expires_ts": None,
+             "expires_at": None, "days_left": None}
+    if not path.exists():
+        return empty
+    try:
+        raw = json.loads(path.read_text())
+    except Exception:
+        return empty
+    us = [c for c in raw if isinstance(c, dict) and c.get("name") == "u_s" and c.get("expires")]
+    if not us:
+        return empty
+    try:
+        exp_ts = max(float(c["expires"]) for c in us)
+    except (TypeError, ValueError):
+        return empty
+    days = round((exp_ts - now) / 86400, 1)
+    status = "expired" if days <= 0 else ("expiring_soon" if days <= 5 else "ok")
+    return {
+        "present": True,
+        "status": status,
+        "expires_ts": exp_ts,
+        "expires_at": datetime.fromtimestamp(exp_ts, IST).strftime("%Y-%m-%d %H:%M IST"),
+        "days_left": days,
+    }
+
+
 def _live_cycle() -> dict:
     """Is a pipeline cycle running right now?"""
     try:
@@ -360,10 +390,12 @@ def api_status(db_path: "Path | None" = None, ch: str = "history") -> dict:
         rumble_stats["account_totals"] = True   # all_time/last30/balance are
                                                 # account-level, not per-ch
     today_date, today_uploads = _today_uploads()
+    cookie_health = _cookie_health(cookies)
     return {
         "now": time.strftime("%Y-%m-%d %H:%M:%S"),
         "today_date": today_date,
         "today_uploads": today_uploads,
+        "cookie_health": cookie_health,
         "channel": ch,
         "meta": {k: meta[k] for k in
                  ("name", "logo", "sub", "url", "schedule",
@@ -582,6 +614,10 @@ PAGE = r"""<!doctype html>
   .fill { height:100%; border-radius:6px; background:linear-gradient(90deg,#0f766e,var(--teal));
           box-shadow:0 0 10px rgba(45,212,191,.5); transition:width .6s }
   .panel p.note { color:var(--dim); font-size:12px; margin-top:8px; line-height:1.55 }
+  .cbanner { padding:12px 16px; border-radius:12px; margin-bottom:16px; font-size:13px;
+             display:flex; align-items:center; justify-content:space-between; gap:12px; border:1px solid }
+  .cbanner.warn { background:rgba(251,191,36,.1); border-color:rgba(251,191,36,.4); color:var(--amber) }
+  .cbanner.bad { background:rgba(248,113,113,.12); border-color:rgba(248,113,113,.45); color:var(--red) }
 
   /* ---------- auto-scroll data feeds (cards of identical size) ---------- */
   .panel.feedcard { height:330px; display:flex; flex-direction:column; overflow:hidden;
@@ -664,6 +700,7 @@ PAGE = r"""<!doctype html>
 
     <!-- ============ DASHBOARD ============ -->
     <section class="view" id="v-dash">
+      <div id="cookie-banner"></div>
       <h2 class="sec" id="today-sec" style="margin-top:0">Aaj ke uploads</h2>
       <div class="cards" id="today-cards"></div>
       <div class="cards" id="cards"></div>
@@ -799,6 +836,18 @@ function renderCards(s){
     `<div class="card ${k.c}" onclick="location.hash='${k.go}'">
        <div class="ic">${k.ic}</div><div class="n">${vals[k.n]}</div><div class="l">${k.l}</div>
      </div>`).join('');
+  const ck = s.cookie_health || {};
+  const ckDays = ck.expires_ts ? (ck.expires_ts - Date.now()/1000)/86400 : ck.days_left;
+  const banner = document.getElementById('cookie-banner');
+  if (!ck.present || ckDays == null) {
+    banner.innerHTML = '';
+  } else if (ckDays <= 0) {
+    banner.innerHTML = `<div class="cbanner bad"><span>🚨 <b>Rumble cookies expire ho chuki hain</b> (${esc(ck.expires_at)}) — auto-uploads ruke hain! Chrome mein login karke cookies refresh karein.</span></div>`;
+  } else if (ckDays <= 5) {
+    banner.innerHTML = `<div class="cbanner warn"><span>⚠ <b>Cookie Reminder:</b> Rumble cookies ${Math.max(1, Math.ceil(ckDays))} din mein expire hongi (${esc(ck.expires_at)}) — time se refresh kar lein.</span></div>`;
+  } else {
+    banner.innerHTML = '';
+  }
 }
 function renderPanels(s){
   const c=s.video_counts, tc=s.topic_counts;
@@ -821,6 +870,15 @@ function renderPanels(s){
                  (gh2.run_conclusion||'done')
     })[gh2.run_status] || gh2.run_status) : 'no cycle yet';
   const ghLive = (gh2.run_status==='in_progress' || gh2.run_status==='queued');
+  const ck2 = s.cookie_health || {};
+  const ckDays2 = ck2.expires_ts ? (ck2.expires_ts - Date.now()/1000)/86400 : ck2.days_left;
+  const ckChip = (!ck2.present || ckDays2 == null) ? '<span class="chip ip">unknown</span>'
+    : (ckDays2 <= 0 ? '<span class="chip bad">EXPIRED</span>'
+    : (ckDays2 <= 5 ? `<span class="chip ip">⚠ ${Math.ceil(ckDays2)}d left</span>`
+    : `<span class="chip ok">${Math.floor(ckDays2)}d left</span>`));
+  const ckRow = ck2.present && ck2.expires_at
+    ? `${esc(ck2.expires_at)} (${ckDays2 <= 0 ? 'expired' : Math.floor(ckDays2) + 'd left'})`
+    : (s.rumble_cookies_since || 'none');
   document.getElementById('panels').innerHTML = `
   <div class="panel"><h3>☁ GitHub cycle <span class="chip ${ghLive?'ip':'ok'}">${ghLive?'live':'idle'}</span></h3>
     <div class="bar-row"><span>Current run</span><small>${gh2.run_url ? `<a href="${gh2.run_url}" target="_blank">${ghRun} ↗</a>` : ghRun}</small></div>
@@ -834,12 +892,12 @@ function renderPanels(s){
     <div class="bar-row"><span>Queued topics</span><small>${tc.new||0} ready</small></div>
     <div class="track"><div class="fill" style="width:${Math.min(100,(tc.new||0)*2)}%"></div></div>
     <p class="note">Topic-bank se har cycle guaranteed content nikalta hai — rejected topics automatically skip.</p></div>
-  <div class="panel"><h3>🛰 Rumble upload <span class="chip ok">live</span></h3>
+  <div class="panel"><h3>🛰 Rumble upload ${ckChip}</h3>
     <div class="bar-row"><span>Channel</span><small><a href="${s.links.channel}" target="_blank">${esc(s.meta?.name||'channel')} ↗</a></small></div>
     <div class="track"><div class="fill" style="width:100%"></div></div>
-    <div class="bar-row"><span>Cookies session</span><small>${s.rumble_cookies_since||'none'}</small></div>
+    <div class="bar-row"><span>Cookies expiry</span><small>${ckRow}</small></div>
     <div class="bar-row"><span>Content dashboard</span><small><a href="${s.links.content}" target="_blank">rumble.com/account ↗</a></small></div>
-    <p class="note">Published videos turant channel pe dikhte hain — upload fully automated.</p></div>` + stPanel;
+    <p class="note">Published videos turant channel pe dikhte hain — 5 din se kam bache hone par dashboard aur GitHub email par reminder aa jaayega.</p></div>` + stPanel;
   document.getElementById('runs-mini').innerHTML = runRows(s.runs.slice(0,6));
 }
 const runRows = runs => runs.map(r=>`

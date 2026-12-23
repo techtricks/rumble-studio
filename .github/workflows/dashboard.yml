@@ -22,6 +22,7 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: write
 
 jobs:
   publish:
@@ -47,8 +48,55 @@ jobs:
       - name: Python deps (config imports dotenv -> pydantic)
         run: pip install --quiet -r requirements.txt
 
+      - name: Restore Rumble session metadata (for expiry countdown)
+        env:
+          RUMBLE_COOKIES_B64: ${{ secrets.RUMBLE_COOKIES_B64 }}
+        run: |
+          if [ -n "$RUMBLE_COOKIES_B64" ]; then
+            mkdir -p secrets
+            printf '%s' "$RUMBLE_COOKIES_B64" | base64 -d > secrets/rumble_cookies.json
+          fi
+
       - name: Build the static dashboard (+ Cloudflare auth _worker.js)
         run: python dashboard/export_static.py
+
+      - name: Rumble cookie expiry reminder (GitHub Issue email)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python - <<'EOF'
+          import json, os, subprocess, sys
+          sys.path.insert(0, "dashboard")
+          import dashboard
+          ch = dashboard._cookie_health()
+          print("cookie_health:", ch)
+          repo = os.environ["REPO"]
+          existing = json.loads(subprocess.check_output([
+              "gh", "issue", "list", "--repo", repo, "--state", "open",
+              "--search", "[Alert] Rumble cookies in:title",
+              "--json", "number,title",
+          ], text=True))
+          if ch["status"] in ("expiring_soon", "expired"):
+              if not existing:
+                  days = ch["days_left"]
+                  title = (f"[Alert] Rumble cookies expired ({ch['expires_at']})"
+                           if ch["status"] == "expired"
+                           else f"[Alert] Rumble cookies expiring in {int(max(1, round(days)))}d ({ch['expires_at']})")
+                  body = (
+                      f"Rumble `u_s` cookie status: **{ch['status']}**\n"
+                      f"- Expires: `{ch['expires_at']}`\n"
+                      f"- Days left: `{days}`\n\n"
+                      "Chrome mein `rumble.com` login check karke cookies refresh karein aur `RUMBLE_COOKIES_B64` update karein."
+                  )
+                  subprocess.check_call(["gh", "issue", "create", "--repo", repo, "--title", title, "--body", body])
+          elif ch["status"] == "ok" and existing:
+              for iss in existing:
+                  subprocess.check_call([
+                      "gh", "issue", "close", str(iss["number"]), "--repo", repo,
+                      "--comment", f"Rumble cookies refreshed — valid until {ch['expires_at']} ({ch['days_left']}d left).",
+                  ])
+          EOF
 
       - name: Save the site as an artifact (always)
         uses: actions/upload-artifact@v4
