@@ -25,9 +25,13 @@ import re
 import sqlite3
 import subprocess
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
 
 ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "data" / "ytauto.db"
@@ -148,6 +152,46 @@ def db_rows(sql: str, args: tuple = (), *, db_path: "Path | None" = None) -> lis
         return [dict(r) for r in conn.execute(sql, args)]
     finally:
         conn.close()
+
+
+def _today_uploads(now_ist: "datetime | None" = None) -> tuple[str, list[dict]]:
+    """Per-channel count of videos with status='published' whose published_at falls on today's IST date."""
+    today = (now_ist or datetime.now(IST)).date()
+    per_ch = []
+    for key, meta in CHANNELS.items():
+        db = meta["db"] or active_db()
+        rows = db_rows(
+            "select kind, published_at from videos "
+            "where status='published' and published_at is not null",
+            db_path=db,
+        )
+        longform = 0
+        shorts = 0
+        for r in rows:
+            raw = (r.get("published_at") or "").strip()
+            if raw.endswith("Z"):
+                raw = raw[:-1] + "+00:00"
+            try:
+                dt = datetime.fromisoformat(raw)
+            except ValueError:
+                continue
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt.astimezone(IST).date() != today:
+                continue
+            if r.get("kind") == "short":
+                shorts += 1
+            else:
+                longform += 1
+        per_ch.append({
+            "channel": key,
+            "name": meta["name"],
+            "logo": meta["logo"],
+            "total": longform + shorts,
+            "longform": longform,
+            "shorts": shorts,
+        })
+    return today.isoformat(), per_ch
 
 
 def _live_cycle() -> dict:
@@ -315,8 +359,11 @@ def api_status(db_path: "Path | None" = None, ch: str = "history") -> dict:
             1 for v in vids if v.get("monetization") == "pending")
         rumble_stats["account_totals"] = True   # all_time/last30/balance are
                                                 # account-level, not per-ch
+    today_date, today_uploads = _today_uploads()
     return {
         "now": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "today_date": today_date,
+        "today_uploads": today_uploads,
         "channel": ch,
         "meta": {k: meta[k] for k in
                  ("name", "logo", "sub", "url", "schedule",
@@ -617,6 +664,8 @@ PAGE = r"""<!doctype html>
 
     <!-- ============ DASHBOARD ============ -->
     <section class="view" id="v-dash">
+      <h2 class="sec" id="today-sec" style="margin-top:0">Aaj ke uploads</h2>
+      <div class="cards" id="today-cards"></div>
       <div class="cards" id="cards"></div>
       <div class="panels" id="panels"></div>
       <h2 class="sec">Recent cycles</h2>
@@ -680,6 +729,7 @@ PAGE = r"""<!doctype html>
 
 <script>
 const esc = s => (s==null?'':String(s)).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const CH_HREFS = {history:'{{HREF_HIST}}', blue:'{{HREF_BLUE}}', space:'{{HREF_SPACE}}'};
 let D = null;                 // cached /api/all payload
 let view = 'dash', vfilter = 'all', tfilter = 'all';
 
@@ -724,6 +774,27 @@ function renderCards(s){
   const ghCard = `<div class="card ${gh.online?'c-green':'c-red'}" onclick="location.href='${gh.run_url||gh.repo}'" style="cursor:pointer" title="GitHub Actions — click to open">
       <div class="ic">☁</div><div class="n">${gh.online?'ONLINE':'OFFLINE'}</div>
       <div class="l">GitHub Actions · ${ghSub}</div></div>`;
+  const tu = s.today_uploads || [];
+  const tDate = s.today_date ? ` (${esc(s.today_date)} IST)` : '';
+  document.getElementById('today-sec').textContent = 'Aaj ke uploads' + tDate;
+  const totalToday = tu.reduce((a, u) => a + (u.total || 0), 0);
+  const totalLong = tu.reduce((a, u) => a + (u.longform || 0), 0);
+  const totalShort = tu.reduce((a, u) => a + (u.shorts || 0), 0);
+  const todayHtml = tu.map(u => {
+    const here = u.channel === s.channel;
+    const go = here ? `location.hash='videos:published'` : `location.href='${CH_HREFS[u.channel]||'#'}#videos:published'`;
+    const cls = (u.total > 0) ? 'c-green' : 'c-amber';
+    const sub = u.total > 0 ? `${u.longform} long · ${u.shorts} short` : '0 uploaded today';
+    const ring = here ? ' style="box-shadow:inset 0 0 0 1px rgba(45,212,191,.55)"' : '';
+    return `<div class="card ${cls}"${ring} onclick="${go}" title="Open ${esc(u.name)} published videos">
+      <div class="ic">${u.logo}</div><div class="n">${u.total}</div>
+      <div class="l"><b>${esc(u.name)}</b><br>${sub}</div>
+    </div>`;
+  }).join('') + (tu.length ? `<div class="card ${totalToday>0?'c-blue':'c-teal'}" onclick="location.hash='videos:published'">
+      <div class="ic">🌐</div><div class="n">${totalToday}</div>
+      <div class="l"><b>All Channels Today</b><br>${totalLong} long · ${totalShort} short</div>
+    </div>` : '');
+  document.getElementById('today-cards').innerHTML = todayHtml;
   document.getElementById('cards').innerHTML = ghCard + CARDS.map(k=>
     `<div class="card ${k.c}" onclick="location.hash='${k.go}'">
        <div class="ic">${k.ic}</div><div class="n">${vals[k.n]}</div><div class="l">${k.l}</div>
